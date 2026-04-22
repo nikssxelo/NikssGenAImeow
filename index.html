@@ -1,0 +1,129 @@
+$("chatTitle").innerText=chat.name;
+
+  chat.messages.forEach(m=>{
+    const div=document.createElement("div");
+    div.className = m.role==="user" ? "text-right" : "text-left";
+    div.innerHTML = <div class="inline-block p-2 rounded bg-gray-200">${marked.parse(m.content)}</div>;
+    el.appendChild(div);
+  });
+  el.scrollTop=el.scrollHeight;
+}
+
+async function sendMessage(){
+  const text = $("input").value.trim();
+  if(!text) return;
+  const chat = getChat();
+  if(!chat) return;
+
+  chat.messages.push({role:"user",content:text});
+  $("input").value="";
+  renderMessages();
+
+  const aiMsg = {role:"assistant",content:""};
+  chat.messages.push(aiMsg);
+  renderMessages();
+
+  try{
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions",{
+      method:"POST",
+      headers:{
+        "Authorization":"Bearer "+state.apiKey,
+        "Content-Type":"application/json"
+      },
+      body:JSON.stringify({
+        model: state.model,
+        stream:true,
+        messages:[
+          ...(chat.system?[{role:"system",content:chat.system}]:[]),
+          ...chat.messages
+        ]
+      })
+    });
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+
+    while(true){
+      const {done,value} = await reader.read();
+      if(done) break;
+      const chunk = decoder.decode(value);
+      chunk.split("\n").forEach(line=>{
+        if(line.startsWith("data: ")){
+          const data=line.replace("data: ","").trim();
+          if(data==="[DONE]") return;
+          try{
+            const json=JSON.parse(data);
+            const token = json.choices?.[0]?.delta?.content;
+            if(token){
+              aiMsg.content += token;
+              renderMessages();
+            }
+          }catch{}
+        }
+      });
+    }
+
+  }catch(e){
+    aiMsg.content="Error: "+e.message;
+    renderMessages();
+  }
+
+  saveAll();
+}
+
+$("send").onclick=sendMessage;
+$("input").addEventListener("keydown",e=>{
+  if(e.key==="Enter" && !e.shiftKey){
+    e.preventDefault();
+    sendMessage();
+  }
+});
+
+$("newChat").onclick=createChat;
+
+$("menuBtn").onclick=()=>$("sidebar").classList.remove("-translate-x-full");
+$("closeSidebar").onclick=()=>$("sidebar").classList.add("-translate-x-full");
+
+$("openSettings").onclick=()=>{
+  $("settingsModal").classList.remove("hidden");
+  $("apiKey").value=state.apiKey;
+  $("model").value=state.model;
+  $("systemPrompt").value=getChat()?.system || "";
+};
+
+$("saveSettings").onclick=()=>{
+  state.apiKey=$("apiKey").value;
+  state.model=$("model").value;
+  const chat=getChat();
+  if(chat) chat.system=$("systemPrompt").value;
+
+  localStorage.setItem("apiKey",state.apiKey);
+  localStorage.setItem("model",state.model);
+  saveAll();
+  $("settingsModal").classList.add("hidden");
+};
+
+$("darkToggle").onclick=()=>{
+  state.dark=!state.dark;
+  localStorage.setItem("dark",state.dark);
+  document.body.classList.toggle("bg-gray-900",state.dark);
+  document.body.classList.toggle("text-white",state.dark);
+};
+
+if(state.dark){
+  document.body.classList.add("bg-gray-900","text-white");
+}
+
+renderChats();
+renderMessages();
+
+if(!currentChat) createChat();
+
+$("loading").style.display="none";
+$("app").classList.remove("hidden");
+
+})();
+</script>
+
+</body>
+</html>
